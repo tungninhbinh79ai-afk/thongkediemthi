@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -631,10 +632,11 @@
       { id: '1', label: '1. Thống kê đánh giá sự tiến bộ học sinh - Đầy đủ' },
       { id: '2', label: '2. Thống kê đánh giá sự tiến bộ của học sinh - Rút gọn' },
       { id: '3', label: '3. Thống kê danh sách học sinh tiến bộ nhất lớp' },
-      { id: '4', label: '4. Thống kê 10 học sinh tiến bộ nhất ban KHTN và KHXH' },
-      { id: '5', label: '5. So sánh chất lượng giảng dạy giáo viên - Khối 10' },
-      { id: '6', label: '6. So sánh chất lượng giảng dạy giáo viên - Khối 11' },
-      { id: '7', label: '7. So sánh chất lượng giảng dạy giáo viên - Khối 12' }
+      { id: '4', label: '4. Top 10 học sinh tiến bộ nhất ban KHTN & KHXH theo từng khối (10, 11, 12)' },
+      { id: '5', label: '5. Thống kê 10 học sinh tiến bộ nhất ban KHTN và KHXH (toàn trường)' },
+      { id: '6', label: '6. So sánh chất lượng giảng dạy giáo viên - Khối 10' },
+      { id: '7', label: '7. So sánh chất lượng giảng dạy giáo viên - Khối 11' },
+      { id: '8', label: '8. So sánh chất lượng giảng dạy giáo viên - Khối 12' }
     ];
 
     const SUBJECT_ORDER = [
@@ -1852,11 +1854,78 @@
           sheets: [{ name: 'Tien bo nhat lop', data: [headers, ...list.map((r, i) => [i + 1, r.cls, r.ban, r.name, r.prevAvg !== null ? round2(r.prevAvg) : '', r.prevRank ?? '', r.currAvg !== null ? round2(r.currAvg) : '', r.currRank ?? '', r.progress ?? ''])] }]
         };
       } else if (id === '4') {
-        // 4. Top 10 tiến bộ nhất ban KHTN và KHXH
+        // 4. Top 10 học sinh tiến bộ nhất ban KHTN & KHXH theo TỪNG KHỐI (10, 11, 12)
+        const targetGrades = f.grade === 'ALL' ? ['10', '11', '12'] : [f.grade];
+        const targetBans = f.ban === 'ALL' ? ['KHTN', 'KHXH'] : [f.ban];
+        const base = comp.rows.filter(r => r.progress !== null && (!f.q || normalizeKey(r.name + r.cls + r.code).includes(f.q)));
+
+        const headers = ['STT', 'Khối', 'Ban', 'Lớp', 'Mã số', 'Họ và tên', 'ĐTB kỳ trước', 'Thứ kỳ trước', 'ĐTB kỳ sau', 'Thứ kỳ sau', 'Tiến bộ (bậc)'];
+        let totalCount = 0;
+        let sectionsHtml = '';
+        const allExportRows = [headers];
+        const exportSheets = [];
+
+        targetGrades.forEach(g => {
+          const gradeRows = [headers];
+          let gradeBlocks = '';
+          targetBans.forEach(b => {
+            const topList = base
+              .filter(r => r.grade === g && r.ban === b)
+              .sort((a, b2) => (b2.progress - a.progress) || ((b2.currAvg || 0) - (a.currAvg || 0)))
+              .slice(0, 10);
+            if (!topList.length) return;
+            totalCount += topList.length;
+            const tableRows = topList.map((r, i) => ({
+              cells: [
+                { html: i + 1, cls: 'text-center font-semibold' },
+                { html: `Khối ${r.grade}`, cls: 'text-center' },
+                { html: `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${b === 'KHTN' ? 'bg-blue-100 text-blue-800' : 'bg-orange-100 text-orange-800'}">${b}</span>`, cls: 'text-center' },
+                { html: r.cls, cls: 'text-center font-semibold text-[#0b4a8b]' },
+                r.code || '—',
+                { html: escapeHtml(r.name), cls: 'font-bold' },
+                { html: fmtNum(r.prevAvg), cls: 'text-center tabular-nums' },
+                { html: r.prevRank ?? '—', cls: 'text-center' },
+                { html: fmtNum(r.currAvg), cls: 'text-center tabular-nums font-bold' },
+                { html: r.currRank ?? '—', cls: 'text-center' },
+                { html: badgeProgress(r.progress), cls: 'text-center' }
+              ]
+            }));
+            const bannerCls = b === 'KHTN'
+              ? 'bg-blue-50 border-blue-200 text-[#0b4a8b]'
+              : 'bg-orange-50 border-orange-200 text-[#9a3412]';
+            gradeBlocks += `
+              <div class="mb-4 last:mb-0">
+                <div class="px-3.5 py-2 rounded-t-xl border border-b-0 text-xs font-extrabold uppercase tracking-wide ${bannerCls}">
+                  Khối ${g} · Top ${topList.length} học sinh tiến bộ nhất Ban ${b}
+                </div>
+                ${buildHtmlTable(headers, tableRows)}
+              </div>
+            `;
+            topList.forEach((r, i) => {
+              const rowArr = [i + 1, `Khối ${r.grade}`, r.ban, r.cls, r.code || '', r.name, r.prevAvg !== null ? round2(r.prevAvg) : '', r.prevRank ?? '', r.currAvg !== null ? round2(r.currAvg) : '', r.currRank ?? '', r.progress ?? ''];
+              allExportRows.push(rowArr);
+              gradeRows.push(rowArr);
+            });
+          });
+          if (gradeBlocks) {
+            sectionsHtml += `<div class="mb-6 last:mb-0">${gradeBlocks}</div>`;
+            exportSheets.push({ name: `Khoi ${g}`, data: gradeRows });
+          }
+        });
+
+        setPrintTitle(`TOP 10 HỌC SINH TIẾN BỘ NHẤT BAN KHTN & KHXH THEO TỪNG KHỐI`, `${STATE.comparePrevName} so với ${STATE.compareCurrName}`);
+        vp.innerHTML = sectionsHtml || `<div class="py-12 text-center text-sm text-slate-500">Không có dữ liệu phù hợp với bộ lọc hiện tại.</div>`;
+        countEl.textContent = `${totalCount} học sinh`;
+        CURRENT_EXPORT = {
+          filename: `Top10_TienBo_TheoKhoi_KHTN_KHXH`,
+          sheets: [{ name: 'Tong hop theo khoi', data: allExportRows }, ...exportSheets]
+        };
+      } else if (id === '5') {
+        // 5. Top 10 tiến bộ nhất ban KHTN và KHXH (toàn trường)
         const base = comp.rows.filter(r => r.progress !== null && (f.grade === 'ALL' || r.grade === f.grade) && (f.ban === 'ALL' || r.ban === f.ban) && (!f.q || normalizeKey(r.name + r.cls).includes(f.q)));
         const list = [];
         ['KHTN', 'KHXH'].forEach(b => {
-          list.push(...base.filter(r => r.ban === b).sort((a, b2) => b2.progress - a.progress).slice(0, 10));
+          list.push(...base.filter(r => r.ban === b).sort((a, b2) => (b2.progress - a.progress) || ((b2.currAvg || 0) - (a.currAvg || 0))).slice(0, 10));
         });
         const headers = ['STT', 'Ban', 'Khối', 'Lớp', 'Họ và tên', 'ĐTB kỳ trước', 'Thứ kỳ trước', 'ĐTB kỳ sau', 'Thứ kỳ sau', 'Tiến bộ (bậc)'];
         const tableRows = list.map((r, i) => ({
@@ -1873,16 +1942,16 @@
             { html: badgeProgress(r.progress), cls: 'text-center' }
           ]
         }));
-        setPrintTitle(`TOP 10 HỌC SINH TIẾN BỘ NHẤT BAN KHTN & KHXH`, `${STATE.comparePrevName} so với ${STATE.compareCurrName}`);
+        setPrintTitle(`TOP 10 HỌC SINH TIẾN BỘ NHẤT BAN KHTN & KHXH (TOÀN TRƯỜNG)`, `${STATE.comparePrevName} so với ${STATE.compareCurrName}`);
         vp.innerHTML = buildHtmlTable(headers, tableRows);
         countEl.textContent = `${list.length} học sinh`;
         CURRENT_EXPORT = {
-          filename: `Top10_TienBo_KHTN_KHXH`,
-          sheets: [{ name: 'Top 10 tien bo', data: [headers, ...list.map((r, i) => [i + 1, r.ban, `Khối ${r.grade}`, r.cls, r.name, r.prevAvg !== null ? round2(r.prevAvg) : '', r.prevRank ?? '', r.currAvg !== null ? round2(r.currAvg) : '', r.currRank ?? '', r.progress ?? ''])] }]
+          filename: `Top10_TienBo_ToanTruong_KHTN_KHXH`,
+          sheets: [{ name: 'Top 10 toan truong', data: [headers, ...list.map((r, i) => [i + 1, r.ban, `Khối ${r.grade}`, r.cls, r.name, r.prevAvg !== null ? round2(r.prevAvg) : '', r.prevRank ?? '', r.currAvg !== null ? round2(r.currAvg) : '', r.currRank ?? '', r.progress ?? ''])] }]
         };
-      } else if (id === '5' || id === '6' || id === '7') {
-        // 5/6/7. So sánh chất lượng giảng dạy GV khối 10, 11, 12
-        const grade = id === '5' ? '10' : id === '6' ? '11' : '12';
+      } else if (id === '6' || id === '7' || id === '8') {
+        // 6/7/8. So sánh chất lượng giảng dạy GV khối 10, 11, 12
+        const grade = id === '6' ? '10' : id === '7' ? '11' : '12';
         let rows = computeTeacherComparisonByGrade(prevS, STATE.comparePrevPcgd, currS, STATE.compareCurrPcgd, grade);
         if (f.q) rows = rows.filter(r => normalizeKey(r.teacher + r.subject + r.prevClasses + r.currClasses).includes(f.q));
         const headers = ['STT', 'Họ và tên giáo viên', 'Môn',
@@ -1917,18 +1986,314 @@
     // =========================================================================
     // 8. XUẤT EXCEL & PDF
     // =========================================================================
-    function exportCurrentExcel() {
+    async function exportCurrentExcel() {
       if (!CURRENT_EXPORT.sheets || !CURRENT_EXPORT.sheets.length) {
         showToast('Không có dữ liệu để xuất Excel.', 'warn');
         return;
       }
-      const wb = XLSX.utils.book_new();
-      CURRENT_EXPORT.sheets.forEach(sh => {
-        const ws = XLSX.utils.aoa_to_sheet(sh.data);
-        XLSX.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
-      });
-      XLSX.writeFile(wb, `${CURRENT_EXPORT.filename}.xlsx`);
-      showToast('Đã xuất file Excel thành công!', 'success');
+
+      // Fallback nếu chưa tải được ExcelJS
+      if (!window.ExcelJS) {
+        const wb = XLSX.utils.book_new();
+        CURRENT_EXPORT.sheets.forEach(sh => {
+          const ws = XLSX.utils.aoa_to_sheet(sh.data);
+          XLSX.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
+        });
+        XLSX.writeFile(wb, `${CURRENT_EXPORT.filename}.xlsx`);
+        showToast('Đã xuất file Excel!', 'success');
+        return;
+      }
+
+      try {
+        showToast('Đang tạo file Excel chuẩn in A4...', 'info');
+        const wb = new ExcelJS.Workbook();
+        wb.creator = 'Trường THPT Nguyễn Du - Ninh Bình';
+        wb.created = new Date();
+
+        const now = new Date();
+        const dd = String(now.getDate()).padStart(2, '0');
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const yyyy = now.getFullYear();
+        const dateStr = `Ninh Bình, ngày ${dd} tháng ${mm} năm ${yyyy}`;
+
+        const reportTitle = (document.getElementById('print-title')?.textContent || 'BÁO CÁO KẾT QUẢ').trim();
+        const reportSubtitle = (document.getElementById('print-subtitle')?.textContent || '').trim();
+        const approverName = (STATE.approver || 'Nguyễn Thanh Tùng').trim();
+        const techName = (STATE.tech || '').trim();
+
+        const activeStudents = STATE.activeTab === 'single' ? STATE.singleStudents : STATE.compareCurrStudents;
+        const validCount = activeStudents.filter(x => x.valid).length;
+        const classCount = new Set(activeStudents.map(x => x.cls)).size;
+        const examInfo = STATE.activeTab === 'single'
+          ? `Kỳ thi: ${STATE.examName || 'Chưa đặt tên'} | Năm học: ${STATE.schoolYear || '2026-2027'}`
+          : `So sánh: ${STATE.comparePrevName || 'Kỳ trước'} vs ${STATE.compareCurrName || 'Kỳ sau'}`;
+        const dataInfo = `${examInfo}   •   Số lớp: ${classCount}   •   Thí sinh hợp lệ: ${validCount}/${activeStudents.length}   •   Xuất lúc: ${dd}/${mm}/${yyyy}`;
+
+        const FONT_NAME = 'Times New Roman';
+        const borderThin = {
+          top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+        };
+        const borderGradeAvg = {
+          top: { style: 'medium', color: { argb: 'FFF97316' } },
+          left: { style: 'thin', color: { argb: 'FFFDBA74' } },
+          bottom: { style: 'medium', color: { argb: 'FFF97316' } },
+          right: { style: 'thin', color: { argb: 'FFFDBA74' } }
+        };
+
+        CURRENT_EXPORT.sheets.forEach(sh => {
+          const safeName = String(sh.name || 'Bao cao').replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31);
+          const ws = wb.addWorksheet(safeName);
+          const rawData = sh.data || [];
+          const colCount = Math.max(4, rawData.reduce((mx, r) => Math.max(mx, (r || []).length), 0));
+          const isLandscape = colCount >= 6;
+
+          // Thiết lập trang in chuẩn A4
+          ws.pageSetup = {
+            paperSize: 9, // A4
+            orientation: isLandscape ? 'landscape' : 'portrait',
+            fitToPage: true,
+            fitToWidth: 1,
+            fitToHeight: 0,
+            horizontalCentered: true,
+            margins: {
+              left: 0.4, right: 0.35, top: 0.45, bottom: 0.45,
+              header: 0.2, footer: 0.2
+            }
+          };
+          ws.headerFooter = {
+            oddFooter: '&L&IHệ thống đánh giá kết quả kiểm tra, đánh giá - THPT Nguyễn Du&R&ITrang &P / &N'
+          };
+
+          const leftEnd = Math.max(2, Math.floor(colCount * 0.44));
+          const rightStart = leftEnd + 1;
+
+          // --- HÀNG 1: CƠ QUAN CHỦ QUẢN / QUỐC HIỆU ---
+          ws.mergeCells(1, 1, 1, leftEnd);
+          const c1 = ws.getCell(1, 1);
+          c1.value = 'SỞ GD&ĐT TỈNH NINH BÌNH';
+          c1.font = { name: FONT_NAME, size: 11, bold: false, color: { argb: 'FF334155' } };
+          c1.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          ws.mergeCells(1, rightStart, 1, colCount);
+          const c2 = ws.getCell(1, rightStart);
+          c2.value = 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM';
+          c2.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF0F172A' } };
+          c2.alignment = { horizontal: 'center', vertical: 'middle' };
+          ws.getRow(1).height = 20;
+
+          // --- HÀNG 2: TÊN TRƯỜNG / TIÊU NGỮ ---
+          ws.mergeCells(2, 1, 2, leftEnd);
+          const c3 = ws.getCell(2, 1);
+          c3.value = 'TRƯỜNG THPT NGUYỄN DU';
+          c3.font = { name: FONT_NAME, size: 11.5, bold: true, underline: true, color: { argb: 'FF0B4A8B' } };
+          c3.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          ws.mergeCells(2, rightStart, 2, colCount);
+          const c4 = ws.getCell(2, rightStart);
+          c4.value = 'Độc lập - Tự do - Hạnh phúc';
+          c4.font = { name: FONT_NAME, size: 11.5, bold: true, underline: true, color: { argb: 'FF0F172A' } };
+          c4.alignment = { horizontal: 'center', vertical: 'middle' };
+          ws.getRow(2).height = 20;
+
+          // --- HÀNG 3: NGÀY THÁNG ---
+          ws.mergeCells(3, rightStart, 3, colCount);
+          const cDate = ws.getCell(3, rightStart);
+          cDate.value = dateStr;
+          cDate.font = { name: FONT_NAME, size: 10.5, italic: true, color: { argb: 'FF475569' } };
+          cDate.alignment = { horizontal: 'center', vertical: 'middle' };
+          ws.getRow(3).height = 18;
+
+          // --- HÀNG 4: TIÊU ĐỀ BÁO CÁO ---
+          ws.mergeCells(4, 1, 4, colCount);
+          const cTitle = ws.getCell(4, 1);
+          cTitle.value = reportTitle.toUpperCase();
+          cTitle.font = { name: FONT_NAME, size: 14, bold: true, color: { argb: 'FF0B4A8B' } };
+          cTitle.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          ws.getRow(4).height = 28;
+
+          // --- HÀNG 5: THÔNG TIN KỲ THI ---
+          ws.mergeCells(5, 1, 5, colCount);
+          const cSub = ws.getCell(5, 1);
+          cSub.value = reportSubtitle || examInfo;
+          cSub.font = { name: FONT_NAME, size: 11, italic: true, bold: true, color: { argb: 'FFEA580C' } };
+          cSub.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          ws.getRow(5).height = 20;
+
+          // --- HÀNG 6: THANH THÔNG TIN DỮ LIỆU ---
+          ws.mergeCells(6, 1, 6, colCount);
+          const cMeta = ws.getCell(6, 1);
+          cMeta.value = dataInfo;
+          cMeta.font = { name: FONT_NAME, size: 9.5, italic: true, color: { argb: 'FF334155' } };
+          cMeta.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
+          cMeta.border = {
+            top: { style: 'thin', color: { argb: 'FF93C5FD' } },
+            bottom: { style: 'thin', color: { argb: 'FF93C5FD' } },
+            left: { style: 'thin', color: { argb: 'FF93C5FD' } },
+            right: { style: 'thin', color: { argb: 'FF93C5FD' } }
+          };
+          cMeta.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          ws.getRow(6).height = 20;
+
+          // Hàng đệm trống
+          ws.getRow(7).height = 8;
+
+          // --- BẢNG DỮ LIỆU (bắt đầu từ hàng 8) ---
+          const headerRowNum = 8;
+          const colMaxLens = Array(colCount).fill(8);
+
+          rawData.forEach((rowArr, rIdx) => {
+            const excelRow = ws.getRow(headerRowNum + rIdx);
+            const isHeader = rIdx === 0;
+            const firstText = String(rowArr[1] ?? rowArr[0] ?? '').toLowerCase();
+            const isGradeAvg = !isHeader && (firstText.includes('trung bình khối') || firstText.includes('tb khối'));
+
+            for (let cIdx = 0; cIdx < colCount; cIdx++) {
+              const rawVal = rowArr[cIdx] !== undefined ? rowArr[cIdx] : '';
+              const cell = excelRow.getCell(cIdx + 1);
+              cell.value = rawVal;
+
+              const strVal = String(rawVal);
+              if (!isHeader) {
+                colMaxLens[cIdx] = Math.max(colMaxLens[cIdx], Math.min(36, strVal.length + 2));
+              } else {
+                colMaxLens[cIdx] = Math.max(colMaxLens[cIdx], Math.min(28, strVal.length + 3));
+              }
+
+              if (isHeader) {
+                cell.font = { name: FONT_NAME, size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B4A8B' } };
+                cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                cell.border = {
+                  top: { style: 'thin', color: { argb: 'FF0B4A8B' } },
+                  left: { style: 'thin', color: { argb: 'FF93C5FD' } },
+                  bottom: { style: 'medium', color: { argb: 'FFEA580C' } },
+                  right: { style: 'thin', color: { argb: 'FF93C5FD' } }
+                };
+              } else if (isGradeAvg) {
+                cell.font = { name: FONT_NAME, size: 10.5, bold: true, color: { argb: 'FF9A3412' } };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF7ED' } };
+                cell.border = borderGradeAvg;
+                const isNum = typeof rawVal === 'number';
+                cell.alignment = { horizontal: (cIdx === 1) ? 'left' : 'center', vertical: 'middle', wrapText: true };
+                if (isNum && cIdx >= 2) cell.numFmt = '0.00';
+              } else {
+                const zebra = rIdx % 2 === 0 ? 'FFF8FAFC' : 'FFFFFFFF';
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebra } };
+                cell.border = borderThin;
+                const isNum = typeof rawVal === 'number';
+                const hdrTxt = String((rawData[0] || [])[cIdx] || '').toLowerCase();
+                const isLeftCol = hdrTxt.includes('họ và tên') || hdrTxt.includes('giáo viên') || hdrTxt.includes('môn') || hdrTxt.includes('từng lớp') || hdrTxt.includes('lớp dạy');
+                cell.alignment = { horizontal: isLeftCol ? 'left' : 'center', vertical: 'middle', wrapText: true };
+
+                let colorArgb = 'FF0F172A';
+                let bold = false;
+                if (hdrTxt.includes('tiến bộ') || hdrTxt.includes('so sánh')) {
+                  if (typeof rawVal === 'number' && rawVal > 0) { colorArgb = 'FF166534'; bold = true; }
+                  else if (typeof rawVal === 'number' && rawVal < 0) { colorArgb = 'FF991B1B'; bold = true; }
+                }
+                if (hdrTxt.includes('đtb chung') || hdrTxt.includes('điểm tb cao nhất')) {
+                  colorArgb = 'FFEA580C'; bold = true;
+                }
+                cell.font = { name: FONT_NAME, size: 10, bold, color: { argb: colorArgb } };
+                if (isNum && (hdrTxt.includes('đtb') || hdrTxt.includes('điểm') || hdrTxt.includes('toán') || hdrTxt.includes('văn') || hdrTxt.includes('anh') || hdrTxt.includes('lí') || hdrTxt.includes('hóa') || hdrTxt.includes('sinh') || hdrTxt.includes('sử') || hdrTxt.includes('địa') || hdrTxt.includes('kt') || hdrTxt.includes('tin') || hdrTxt.includes('công') || hdrTxt.includes('gdqp') || hdrTxt.includes('trung vị') || hdrTxt.includes('tỷ lệ'))) {
+                  cell.numFmt = '0.00';
+                }
+              }
+            }
+            excelRow.height = isHeader ? 30 : 20;
+          });
+
+          // Tự động chỉnh độ rộng cột đẹp, vừa A4
+          colMaxLens.forEach((len, idx) => {
+            const hdrTxt = String((rawData[0] || [])[idx] || '').toLowerCase();
+            let w = Math.max(7, Math.min(34, len * 1.15));
+            if (hdrTxt === 'stt' || hdrTxt === 'ban') w = Math.min(w, 8);
+            if (hdrTxt.includes('họ và tên')) w = Math.max(w, 22);
+            if (hdrTxt.includes('điểm tb từng lớp')) w = Math.max(w, 28);
+            ws.getColumn(idx + 1).width = w;
+          });
+
+          // --- PHẦN CHỮ KÝ CUỐI BẢNG ---
+          const sigStartRow = headerRowNum + rawData.length + 1;
+          ws.getRow(sigStartRow).height = 10;
+
+          const sTitleRow = sigStartRow + 1;
+          ws.mergeCells(sTitleRow, 1, sTitleRow, leftEnd);
+          const sLeft = ws.getCell(sTitleRow, 1);
+          sLeft.value = 'KỸ THUẬT VIÊN THỐNG KÊ';
+          sLeft.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF0F172A' } };
+          sLeft.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          ws.mergeCells(sTitleRow, rightStart, sTitleRow, colCount);
+          const sRight = ws.getCell(sTitleRow, rightStart);
+          sRight.value = 'LÃNH ĐẠO PHÊ DUYỆT';
+          sRight.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF0F172A' } };
+          sRight.alignment = { horizontal: 'center', vertical: 'middle' };
+          ws.getRow(sTitleRow).height = 20;
+
+          const sNoteRow = sTitleRow + 1;
+          ws.mergeCells(sNoteRow, 1, sNoteRow, leftEnd);
+          const snL = ws.getCell(sNoteRow, 1);
+          snL.value = '(Ký, ghi rõ họ tên)';
+          snL.font = { name: FONT_NAME, size: 10, italic: true, color: { argb: 'FF64748B' } };
+          snL.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          ws.mergeCells(sNoteRow, rightStart, sNoteRow, colCount);
+          const snR = ws.getCell(sNoteRow, rightStart);
+          snR.value = '(Ký, đóng dấu, ghi rõ họ tên)';
+          snR.font = { name: FONT_NAME, size: 10, italic: true, color: { argb: 'FF64748B' } };
+          snR.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          // 3 dòng trống ký tên
+          ws.getRow(sNoteRow + 1).height = 20;
+          ws.getRow(sNoteRow + 2).height = 20;
+          ws.getRow(sNoteRow + 3).height = 20;
+
+          const sNameRow = sNoteRow + 4;
+          ws.mergeCells(sNameRow, 1, sNameRow, leftEnd);
+          const nmL = ws.getCell(sNameRow, 1);
+          nmL.value = techName || '........................................';
+          nmL.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF0F172A' } };
+          nmL.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          ws.mergeCells(sNameRow, rightStart, sNameRow, colCount);
+          const nmR = ws.getCell(sNameRow, rightStart);
+          nmR.value = approverName;
+          nmR.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF0F172A' } };
+          nmR.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          const creditRow = sNameRow + 2;
+          ws.mergeCells(creditRow, 1, creditRow, colCount);
+          const cCredit = ws.getCell(creditRow, 1);
+          cCredit.value = 'Hệ thống được phát triển bởi trường THPT Nguyễn Du, tỉnh Ninh Bình từ năm 2026';
+          cCredit.font = { name: FONT_NAME, size: 9, italic: true, color: { argb: 'FF64748B' } };
+          cCredit.alignment = { horizontal: 'center', vertical: 'middle' };
+        });
+
+        const buffer = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${CURRENT_EXPORT.filename}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Đã xuất file Excel chuẩn in A4 thành công!', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Có lỗi khi tạo file Excel định dạng đẹp, đang xuất bản cơ bản...', 'warn');
+        const wb = XLSX.utils.book_new();
+        CURRENT_EXPORT.sheets.forEach(sh => {
+          const ws = XLSX.utils.aoa_to_sheet(sh.data);
+          XLSX.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
+        });
+        XLSX.writeFile(wb, `${CURRENT_EXPORT.filename}.xlsx`);
+      }
     }
 
     function exportCurrentPdf() {
